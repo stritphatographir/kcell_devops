@@ -1,0 +1,43 @@
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - interval: 15s
+    input_series:
+      - series: 'nginx_up{job="nginx",instance="nginx-exporter:9113"}'
+        values: '1 1 0 0 0 0 0 0'
+      - series: 'up{job="nginx",instance="nginx-exporter:9113"}'
+        values: '1 1 0 0 0 0 0 0'
+
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: NginxDown
+        exp_alerts: []
+
+      - eval_time: 1m45s
+        alertname: NginxDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: nginx
+              instance: nginx-exporter:9113
+            exp_annotations:
+              summary: "Nginx недоступен"
+              description: "nginx-exporter сообщает nginx_up == 0 более 1 минуты."
+
+      - eval_time: 30s
+        alertname: NginxExporterDown
+        exp_alerts: []
+
+      - eval_time: 1m45s
+        alertname: NginxExporterDown
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: nginx
+              instance: nginx-exporter:9113
+            exp_annotations:
+              summary: "nginx-exporter недоступен"
+              description: "Prometheus не может опросить nginx-exporter более 1 минуты."

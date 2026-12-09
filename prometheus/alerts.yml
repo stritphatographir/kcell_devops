@@ -1,0 +1,20 @@
+groups:
+  - name: nginx-alerts
+    rules:
+      - alert: NginxDown
+        expr: nginx_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Nginx недоступен"
+          description: "nginx-exporter сообщает nginx_up == 0 более 1 минуты."
+
+      - alert: NginxExporterDown
+        expr: up{job="nginx"} == 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: "nginx-exporter недоступен"
+          description: "Prometheus не может опросить nginx-exporter более 1 минуты."
