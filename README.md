@@ -2,6 +2,8 @@
 
 Стек состоит из 4 контейнеров: `nginx`, `nginx-exporter`, `prometheus` и `grafana`. Для каждого из трёх сервисов настроен отдельный CI/CD-пайплайн в GitHub Actions с деплоем на self-hosted runner.
 
+- **Живое демо Nginx (HTTPS через Cloudflare Tunnel):** https://kcell-demo.ailab-sdu.com/ (проверка здоровья: `/healthz`). Prometheus (`9090`) и Grafana (`3000`) намеренно закрыты на `127.0.0.1`.
+
 ## Архитектура
 
 ### 1. Стек (Runtime)
