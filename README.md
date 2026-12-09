@@ -4,12 +4,76 @@
 
 ## Архитектура
 
+### 1. Стек (Runtime)
+
 ```mermaid
 flowchart LR
-    User["Пользователь / Браузер"] -->|":8080"| Nginx["nginx (unprivileged)<br/>:8080 статика и /healthz<br/>:8081 /stub_status"]
-    Exporter["nginx-prometheus-exporter<br/>:9113 (только внутри сети)"] -->|":8081/stub_status"| Nginx
-    Prom["Prometheus<br/>127.0.0.1:9090<br/>хранение 7d + алерт NginxDown"] -->|":9113/metrics (15s)"| Exporter
-    Grafana["Grafana<br/>127.0.0.1:3000<br/>авто-провижининг"] -->|":9090"| Prom
+    User["Пользователь"]
+    Admin["Оператор<br/>(только с хоста)"]
+
+    subgraph Host["Сервер (он же self-hosted runner)"]
+        Env[/".env<br/>GF_SECURITY_ADMIN_PASSWORD"/]
+        subgraph Net["docker-сеть monitoring (bridge)"]
+            Nginx["nginx (unprivileged)<br/>:8080 статика + /healthz<br/>:8081 /stub_status"]
+            Exporter["nginx-exporter<br/>:9113 /metrics"]
+            Prom["Prometheus :9090<br/>retention 7d<br/>NginxDown: nginx_up == 0 for 1m"]
+            Grafana["Grafana :3000<br/>datasource + dashboard<br/>из provisioning"]
+        end
+        PromVol[("prometheus_data")]
+        GrafVol[("grafana_data")]
+    end
+
+    User ==>|"0.0.0.0:8080"| Nginx
+    Admin -->|"127.0.0.1:9090"| Prom
+    Admin -->|"127.0.0.1:3000"| Grafana
+
+    Exporter -->|"GET :8081/stub_status"| Nginx
+    Prom -->|"scrape 15s · job nginx"| Exporter
+    Prom -->|"scrape 15s · job prometheus"| Prom
+    Grafana -->|"PromQL"| Prom
+
+    Nginx -. "healthy → старт" .-> Exporter
+    Prom --- PromVol
+    Grafana --- GrafVol
+    Env -.-> Grafana
+
+    classDef public fill:#ffd6d6,stroke:#c00,color:#000
+    classDef local fill:#fff3c4,stroke:#b8860b,color:#000
+    classDef internal fill:#e3e3e3,stroke:#666,color:#000
+    classDef storage fill:#d6e8ff,stroke:#1f5fbf,color:#000
+    class Nginx public
+    class Prom,Grafana local
+    class Exporter internal
+    class PromVol,GrafVol,Env storage
+```
+
+Обозначения: 🟥 публичный порт (`8080`) · 🟨 только `127.0.0.1` · ⬜ без публикации портов · 🟦 volume и секреты. Стрелки показывают направление запроса (pull-модель).
+
+### 2. CI/CD (на примере `nginx`; `prometheus` и `grafana` работают аналогично)
+
+```mermaid
+flowchart LR
+    Push["git push<br/>изменения в nginx/**"] --> GHA{"GitHub Actions<br/>paths filter"}
+
+    GHA --> Check["check · ubuntu-latest<br/>make check-nginx"]
+    Check -->|"только push в main"| Build
+
+    subgraph Runner["self-hosted runner"]
+        Build["build<br/>monitoring/nginx:SHORT_SHA"]
+        Deploy["deploy<br/>deploy.sh: .env под flock<br/>compose up -d --no-deps nginx"]
+        Smoke["smoke<br/>/healthz + build_sha на странице"]
+        Rollback["rollback<br/>на prev_tag"]
+        Build --> Deploy --> Smoke
+        Smoke -->|"fail"| Rollback
+    end
+
+    Secrets[/"GitHub Secrets<br/>GF_SECURITY_ADMIN_PASSWORD"/] -.-> Deploy
+    Smoke -->|"ok"| Done(["обновлён только nginx,<br/>остальные не перезапущены"])
+
+    classDef secret fill:#d6e8ff,stroke:#1f5fbf,color:#000
+    classDef fail fill:#ffd6d6,stroke:#c00,color:#000
+    class Secrets secret
+    class Rollback fail
 ```
 
 ### Структура репозитория

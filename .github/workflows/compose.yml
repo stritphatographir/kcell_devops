@@ -26,4 +26,4 @@ jobs:
       - name: Validate docker-compose.yml and scripts/deploy.sh
         run: |
           make check-compose
-          bash -n scripts/deploy.sh
+          make check-scripts

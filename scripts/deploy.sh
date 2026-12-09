@@ -62,17 +62,19 @@ delete_env_key() {
 }
 
 check_health() {
-  local service="$1" expected_tag="$2"
+  local service="$1" expected_tag="$2" body
   case "$service" in
     nginx)
       curl -fsS http://127.0.0.1:8080/healthz >/dev/null \
-        && curl -fsS http://127.0.0.1:8080/ | grep -q "build_sha=${expected_tag}"
+        && body="$(curl -fsS http://127.0.0.1:8080/)" \
+        && grep -q "build_sha=${expected_tag}" <<< "$body"
       ;;
     prometheus)
       curl -fsS http://127.0.0.1:9090/-/healthy >/dev/null
       ;;
     grafana)
-      curl -fsS http://127.0.0.1:3000/api/health | grep -q '"database": "ok"'
+      body="$(curl -fsS http://127.0.0.1:3000/api/health)" \
+        && grep -q '"database": "ok"' <<< "$body"
       ;;
   esac
 }
@@ -112,6 +114,19 @@ cmd_deploy() {
   docker compose --env-file "$ENV_FILE" ps
 }
 
+prune_old_images() {
+  local service="$1" current_tag="$2" keep=3
+  local old_tags
+  old_tags="$(docker images "monitoring/${service}" --format '{{.Tag}}' \
+    | grep -Ev "^(latest|<none>|${current_tag})$" \
+    | tail -n +"$((keep + 1))" || true)"
+  while IFS= read -r tag; do
+    if [ -n "$tag" ]; then
+      docker rmi "monitoring/${service}:${tag}" >/dev/null 2>&1 || true
+    fi
+  done <<< "$old_tags"
+}
+
 cmd_smoke() {
   local service="$1" new_tag="$2" prev_tag="${3:-}"
   local tag_var attempts
@@ -121,6 +136,7 @@ cmd_smoke() {
   for _ in $(seq 1 "$attempts"); do
     if check_health "$service" "$new_tag"; then
       echo "Smoke check passed: ${service} is healthy on tag ${new_tag}"
+      prune_old_images "$service" "$new_tag"
       return 0
     fi
     sleep 2
