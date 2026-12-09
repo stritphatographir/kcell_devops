@@ -2,10 +2,11 @@ FROM nginxinc/nginx-unprivileged:1.27-alpine
 
 ARG GIT_SHA=local
 
+USER root
 COPY nginx.conf /etc/nginx/nginx.conf
 COPY html/index.html /usr/share/nginx/html/index.html
-
 RUN sed -i "s/__GIT_SHA__/${GIT_SHA}/g" /usr/share/nginx/html/index.html
+USER 101
 
 EXPOSE 8080 8081
 
