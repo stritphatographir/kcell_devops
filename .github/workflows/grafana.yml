@@ -1,0 +1,74 @@
+name: Grafana CI/CD
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "grafana/**"
+      - ".github/workflows/grafana.yml"
+  pull_request:
+    paths:
+      - "grafana/**"
+      - ".github/workflows/grafana.yml"
+
+concurrency:
+  group: deploy-grafana
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check Grafana provisioning YAML, dashboard JSON & Dockerfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Grafana checks (JSON, YAML & hadolint)
+        run: make check-grafana
+
+  build:
+    name: Build Grafana image
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    outputs:
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute short commit SHA
+        id: meta
+        run: echo "short_sha=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+
+      - name: Build image with commit tag
+        run: |
+          docker build \
+            -t "monitoring/grafana:${{ steps.meta.outputs.short_sha }}" \
+            ./grafana
+
+  deploy:
+    name: Deploy Grafana only
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    outputs:
+      prev_tag: ${{ steps.state.outputs.prev_tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy Grafana without restarting other services
+        id: state
+        env:
+          GF_PASSWORD: ${{ secrets.GF_SECURITY_ADMIN_PASSWORD }}
+        run: ./scripts/deploy.sh deploy grafana "${{ needs.build.outputs.short_sha }}"
+
+  smoke:
+    name: Smoke test Grafana
+    needs: [build, deploy]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check /api/health (with rollback on failure)
+        run: ./scripts/deploy.sh smoke grafana "${{ needs.build.outputs.short_sha }}" "${{ needs.deploy.outputs.prev_tag }}"

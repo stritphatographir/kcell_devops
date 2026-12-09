@@ -1,0 +1,75 @@
+name: Nginx CI/CD
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "nginx/**"
+      - ".github/workflows/nginx.yml"
+  pull_request:
+    paths:
+      - "nginx/**"
+      - ".github/workflows/nginx.yml"
+
+concurrency:
+  group: deploy-nginx
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check nginx config & Dockerfile
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run nginx checks (nginx -t & hadolint)
+        run: make check-nginx
+
+  build:
+    name: Build nginx image
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    outputs:
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute short commit SHA
+        id: meta
+        run: echo "short_sha=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+
+      - name: Build image with commit tag
+        run: |
+          docker build \
+            --build-arg GIT_SHA="${{ steps.meta.outputs.short_sha }}" \
+            -t "monitoring/nginx:${{ steps.meta.outputs.short_sha }}" \
+            ./nginx
+
+  deploy:
+    name: Deploy nginx only
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    outputs:
+      prev_tag: ${{ steps.state.outputs.prev_tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy nginx without restarting other services
+        id: state
+        env:
+          GF_PASSWORD: ${{ secrets.GF_SECURITY_ADMIN_PASSWORD }}
+        run: ./scripts/deploy.sh deploy nginx "${{ needs.build.outputs.short_sha }}"
+
+  smoke:
+    name: Smoke test nginx
+    needs: [build, deploy]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check /healthz and deployed build SHA (with rollback on failure)
+        run: ./scripts/deploy.sh smoke nginx "${{ needs.build.outputs.short_sha }}" "${{ needs.deploy.outputs.prev_tag }}"

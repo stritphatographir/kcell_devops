@@ -1,0 +1,29 @@
+name: Compose & Scripts CI
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "docker-compose.yml"
+      - "Makefile"
+      - "scripts/**"
+      - ".github/workflows/compose.yml"
+  pull_request:
+    paths:
+      - "docker-compose.yml"
+      - "Makefile"
+      - "scripts/**"
+      - ".github/workflows/compose.yml"
+
+jobs:
+  check:
+    name: Check Compose config & deploy script
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Validate docker-compose.yml and scripts/deploy.sh
+        run: |
+          make check-compose
+          bash -n scripts/deploy.sh

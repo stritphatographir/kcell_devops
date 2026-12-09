@@ -1,0 +1,74 @@
+name: Prometheus CI/CD
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "prometheus/**"
+      - ".github/workflows/prometheus.yml"
+  pull_request:
+    paths:
+      - "prometheus/**"
+      - ".github/workflows/prometheus.yml"
+
+concurrency:
+  group: deploy-prometheus
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check Prometheus config, rules & unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Prometheus checks (promtool & hadolint)
+        run: make check-prometheus
+
+  build:
+    name: Build Prometheus image
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    outputs:
+      short_sha: ${{ steps.meta.outputs.short_sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute short commit SHA
+        id: meta
+        run: echo "short_sha=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+
+      - name: Build image with commit tag
+        run: |
+          docker build \
+            -t "monitoring/prometheus:${{ steps.meta.outputs.short_sha }}" \
+            ./prometheus
+
+  deploy:
+    name: Deploy Prometheus only
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    outputs:
+      prev_tag: ${{ steps.state.outputs.prev_tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Deploy Prometheus without restarting other services
+        id: state
+        env:
+          GF_PASSWORD: ${{ secrets.GF_SECURITY_ADMIN_PASSWORD }}
+        run: ./scripts/deploy.sh deploy prometheus "${{ needs.build.outputs.short_sha }}"
+
+  smoke:
+    name: Smoke test Prometheus
+    needs: [build, deploy]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check /-/healthy (with rollback on failure)
+        run: ./scripts/deploy.sh smoke prometheus "${{ needs.build.outputs.short_sha }}" "${{ needs.deploy.outputs.prev_tag }}"
